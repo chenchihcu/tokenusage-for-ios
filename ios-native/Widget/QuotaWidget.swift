@@ -14,13 +14,8 @@ struct QuotaEntry: TimelineEntry {
 /// Timeline entries for cached figures: now, and once more when they turn an hour old so the
 /// widget dims them (FR-14). The app reloads every timeline after each refresh.
 enum QuotaTimeline {
-    static func dates(savedAt: Date?, now: Date = Date()) -> [Date] {
-        var dates = [now]
-        if let savedAt {
-            let stale = savedAt.addingTimeInterval(QuotaWidgetContent.staleAfter)
-            if stale > now { dates.append(stale) }
-        }
-        return dates
+    static func dates(savedAt: Date?, resetDates: [Date] = [], now: Date = Date()) -> [Date] {
+        QuotaWidgetContent.timelineDates(savedAt: savedAt, resetDates: resetDates, now: now)
     }
 }
 
@@ -34,21 +29,24 @@ struct QuotaProvider: AppIntentTimelineProvider {
     /// The widget gallery asks for a preview: the person's own figures when the app has saved
     /// some, otherwise sample rows. A placed widget never shows sample data (see `entry()`).
     func snapshot(for configuration: HomeWidgetIntent, in context: Context) async -> QuotaEntry {
-        let real = entry(configuration, at: Date())
+        let now = Date()
+        let real = entry(configuration, snapshot: QuotaCache.load(), at: now)
         if context.isPreview, real.items.isEmpty {
-            return QuotaEntry(date: Date(), items: SampleQuotas.items(), savedAt: Date())
+            return QuotaEntry(date: now, items: SampleQuotas.items(now: now), savedAt: now,
+                              providerId: configuration.provider?.id)
         }
         return real
     }
 
     func timeline(for configuration: HomeWidgetIntent, in context: Context) async -> Timeline<QuotaEntry> {
-        let savedAt = QuotaCache.load()?.savedAt
-        let entries = QuotaTimeline.dates(savedAt: savedAt).map { entry(configuration, at: $0) }
-        return Timeline(entries: entries, policy: .after(Date().addingTimeInterval(30 * 60)))
+        let now = Date()
+        let snapshot = QuotaCache.load()
+        let entries = QuotaTimeline.dates(savedAt: snapshot?.savedAt, now: now)
+            .map { entry(configuration, snapshot: snapshot, at: $0) }
+        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(30 * 60)))
     }
 
-    private func entry(_ configuration: HomeWidgetIntent, at date: Date) -> QuotaEntry {
-        let snapshot = QuotaCache.load()
+    private func entry(_ configuration: HomeWidgetIntent, snapshot: QuotaCache.Snapshot?, at date: Date) -> QuotaEntry {
         // QuotaWidgetContent puts them in the 額度 list's order (FR-W1).
         return QuotaEntry(date: date, items: snapshot?.items ?? [], savedAt: snapshot?.savedAt,
                           providerId: configuration.provider?.id)

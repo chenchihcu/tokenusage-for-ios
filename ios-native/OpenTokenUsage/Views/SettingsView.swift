@@ -102,6 +102,7 @@ struct SettingsView: View {
                         tokens[provider] = ""
                         account = nil
                         reloadSignedIn()
+                        Task { await refreshRelay() }
                     }
                 }
                 Button("取消", role: .cancel) {}

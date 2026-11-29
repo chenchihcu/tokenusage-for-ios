@@ -81,7 +81,7 @@ struct ResetCountdownLockView: View {
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(isPast ? "" : "重置倒數").font(.caption2).foregroundStyle(.secondary)
+                Text(showsCountdown ? "重置倒數" : "").font(.caption2).foregroundStyle(.secondary)
                 Countdown(reset: state.resetDate, isStale: isStale)
                     .font(.title2.monospacedDigit().weight(.semibold))
             }
@@ -90,15 +90,14 @@ struct ResetCountdownLockView: View {
         .accessibilityLabel(spoken)
     }
 
-    private var isPast: Bool { isStale || (state.resetDate.map { $0 <= Date() } ?? true) }
+    private var showsCountdown: Bool {
+        guard let reset = state.resetDate else { return false }
+        return !isStale && reset > Date()
+    }
 
     private var spoken: String {
-        var text = "\(attributes.providerName) \(attributes.windowLabel)，剩餘 \(Int(state.remaining.rounded()))%"
-        if isPast {
-            text += "，已重置"
-        } else if let reset = state.resetDate {
-            text += "，\(PaceEstimate.span(reset.timeIntervalSinceNow))後重置"
-        }
-        return text
+        ResetActivity.spokenLabel(providerName: attributes.providerName,
+                                  windowLabel: attributes.windowLabel,
+                                  state: state, isStale: isStale)
     }
 }

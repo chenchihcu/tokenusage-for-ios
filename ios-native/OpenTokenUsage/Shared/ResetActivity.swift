@@ -99,11 +99,32 @@ enum ResetActivity {
         return .update(state(for: window, dataDate: dataDate))
     }
 
+    /// Active and stale activities still live on the Lock Screen: `.stale` happens right when
+    /// `staleDate == reset` passes, so `update` must include `.stale` to end them per FR-20.
+    static func shouldMaintain(_ state: ActivityState) -> Bool {
+        state == .active || state == .stale
+    }
+
+    /// VoiceOver line for the Lock Screen Live Activity; `nil` reset date never claims 「已重置」.
+    static func spokenLabel(providerName: String, windowLabel: String,
+                            state: ResetCountdownAttributes.ContentState,
+                            isStale: Bool, now: Date = Date()) -> String {
+        var text = "\(providerName) \(windowLabel)，剩餘 \(Int(state.remaining.rounded()))%"
+        if let reset = state.resetDate {
+            if isStale || reset <= now {
+                text += "，已重置"
+            } else {
+                text += "，\(PaceEstimate.span(reset.timeIntervalSince(now)))後重置"
+            }
+        }
+        return text
+    }
+
     /// FR-19: called after every refresh, in the foreground or a background task.
     static func update(with items: [ProviderQuota], now: Date = Date()) async {
         // Demo figures are not your usage (FR-22): leave a running activity as it was.
         guard !isSampleData else { return }
-        for activity in Activity<ResetCountdownAttributes>.activities where activity.activityState == .active {
+        for activity in Activity<ResetCountdownAttributes>.activities where shouldMaintain(activity.activityState) {
             let current = activity.content.state
             switch action(ref: activity.attributes.windowRef, current: current, items: items,
                           dataDate: now, now: now) {
