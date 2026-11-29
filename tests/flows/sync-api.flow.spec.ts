@@ -17,3 +17,18 @@ test('sync API: pushed quotas are stored and still shown after a reload', async 
   await page.getByRole('navigation', { name: '快速操作' }).getByRole('button').filter({ hasText: '更新' }).click();
   await expect(page.getByRole('status').filter({ hasText: '已同步' })).toBeVisible();
 });
+
+test('models sync API: mutating sync and ?force=true require SYNC_TOKEN bearer auth', async ({ page }) => {
+  test.skip(!process.env.UI_GATE_RUNTIME, 'needs the Worker + D1 server that the UI gate starts (npm run verify:ui)');
+  const unauthPost = await page.request.post('/api/models/sync');
+  expect(unauthPost.status()).toBe(401);
+  const unauthForce = await page.request.get('/api/models/catalog?force=true');
+  expect(unauthForce.status()).toBe(401);
+  const authPost = await page.request.post('/api/models/sync', {
+    headers: { Authorization: 'Bearer ui-gate-token' },
+  });
+  expect(authPost.status()).toBe(200);
+  const body = await authPost.json();
+  expect(body.success).toBe(true);
+  expect(Array.isArray(body.models)).toBe(true);
+});

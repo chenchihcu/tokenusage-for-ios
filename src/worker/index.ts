@@ -1,243 +1,14 @@
 import { Env, ProviderQuotaRecord, ModelCatalogItem } from './env';
 import { securityHeaders as allowlistedHeaders } from '../shared/cors';
+import {
+  CatalogAuditSnapshot,
+  CURATED_FRONTIER_FALLBACK,
+  purgeDeprecatedModels,
+  refreshOfficialCatalog,
+} from '../server/catalog/officialMonitor';
 
-const ALLOWED_SSRF_HOSTS = [
-  'generativelanguage.googleapis.com',
-  'api.openai.com',
-  'api.x.ai',
-  'api.anthropic.com',
-  'api2.cursor.sh'
-];
-
-// 過期/舊版廢棄模型黑名單 (Deprecation Guard)
-const DEPRECATED_MODEL_PATTERNS = [
-  /gpt-3\.5/i,
-  /davinci/i,
-  /claude-[12]/i,
-  /gemini-1\.0/i,
-  /gpt-4-0[36]1[34]/i,
-  /babbage/i,
-  /curie/i,
-  /ada/i,
-];
-
-export function purgeDeprecatedModels(models: ModelCatalogItem[]): ModelCatalogItem[] {
-  return models.filter(m => {
-    const isDeprecated = DEPRECATED_MODEL_PATTERNS.some(p => p.test(m.id) || p.test(m.name));
-    return !isDeprecated && m.status === 'active';
-  });
-}
-
-// 5 大平台現役前瞻模型型錄 SSOT
-export const ACTIVE_FRONTIER_MODELS: ModelCatalogItem[] = [
-  // OpenAI (Codex / ChatGPT)
-  {
-    id: 'gpt-6.1-sol',
-    name: 'GPT-6.1 Sol (Workhorse Coding)',
-    provider: 'OpenAI',
-    context_window: 128000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 32768,
-    cost_per_m_input: 1.25,
-    cost_per_m_output: 5.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'gpt-6-astra',
-    name: 'GPT-6 Astra (Frontier Intelligence)',
-    provider: 'OpenAI',
-    context_window: 200000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 65536,
-    cost_per_m_input: 2.50,
-    cost_per_m_output: 10.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'o3-mini',
-    name: 'OpenAI o3-mini (High Reasoning 100K)',
-    provider: 'OpenAI',
-    context_window: 128000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 100000,
-    cost_per_m_input: 1.10,
-    cost_per_m_output: 4.40,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'gpt-4o-latest',
-    name: 'GPT-4o (Omni Multimodal Flagship)',
-    provider: 'OpenAI',
-    context_window: 128000,
-    supports_live: false,
-    supports_thinking: false,
-    cost_per_m_input: 2.50,
-    cost_per_m_output: 10.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  // Google (Antigravity / Gemini)
-  {
-    id: 'gemini-3.8-flash',
-    name: 'Gemini 3.8 Flash (High Reasoning)',
-    provider: 'Google',
-    context_window: 1000000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 65536,
-    cost_per_m_input: 0.075,
-    cost_per_m_output: 0.30,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'gemini-3.8-live',
-    name: 'Gemini 3.8 Live (Audio & Vision Stream)',
-    provider: 'Google',
-    context_window: 2000000,
-    supports_live: true,
-    supports_thinking: true,
-    thinking_budget_max: 32768,
-    cost_per_m_input: 0.125,
-    cost_per_m_output: 0.50,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'gemini-2.5-pro',
-    name: 'Gemini 2.5 Pro (Deep Code & Context)',
-    provider: 'Google',
-    context_window: 1000000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 32768,
-    cost_per_m_input: 1.25,
-    cost_per_m_output: 5.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'gemini-2.5-flash',
-    name: 'Gemini 2.5 Flash (Agile Workhorse)',
-    provider: 'Google',
-    context_window: 1000000,
-    supports_live: false,
-    supports_thinking: false,
-    cost_per_m_input: 0.075,
-    cost_per_m_output: 0.30,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  // Anthropic (Claude Code)
-  {
-    id: 'claude-3-7-sonnet',
-    name: 'Claude 3.7 Sonnet (Hybrid Thinking)',
-    provider: 'Anthropic',
-    context_window: 200000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 64000,
-    cost_per_m_input: 3.00,
-    cost_per_m_output: 15.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'claude-3-5-sonnet',
-    name: 'Claude 3.5 Sonnet (Frontier Coding)',
-    provider: 'Anthropic',
-    context_window: 200000,
-    supports_live: false,
-    supports_thinking: false,
-    cost_per_m_input: 3.00,
-    cost_per_m_output: 15.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'claude-3-5-haiku',
-    name: 'Claude 3.5 Haiku (Fast Agent)',
-    provider: 'Anthropic',
-    context_window: 200000,
-    supports_live: false,
-    supports_thinking: false,
-    cost_per_m_input: 0.80,
-    cost_per_m_output: 4.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'claude-fable-5-1',
-    name: 'Claude Fable 5.1 (Long-Running Agent)',
-    provider: 'Anthropic',
-    context_window: 1000000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 64000,
-    cost_per_m_input: 4.00,
-    cost_per_m_output: 20.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  // xAI (Grok - bonded with Cursor)
-  {
-    id: 'grok-4.5',
-    name: 'Grok 4.5 Full Reasoning',
-    provider: 'xAI',
-    context_window: 128000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 32768,
-    cost_per_m_input: 0.50,
-    cost_per_m_output: 2.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'grok-3',
-    name: 'Grok 3 Frontier',
-    provider: 'xAI',
-    context_window: 128000,
-    supports_live: false,
-    supports_thinking: false,
-    cost_per_m_input: 0.50,
-    cost_per_m_output: 2.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  // Cursor
-  {
-    id: 'cursor-fast',
-    name: 'Cursor Composer (Fast Edit)',
-    provider: 'Cursor',
-    context_window: 128000,
-    supports_live: false,
-    supports_thinking: false,
-    cost_per_m_input: 0.00,
-    cost_per_m_output: 0.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  },
-  {
-    id: 'cursor-agent',
-    name: 'Cursor Autonomous Agent',
-    provider: 'Cursor',
-    context_window: 128000,
-    supports_live: false,
-    supports_thinking: true,
-    thinking_budget_max: 32768,
-    cost_per_m_input: 0.00,
-    cost_per_m_output: 0.00,
-    status: 'active',
-    verified_date: '2026-10-30'
-  }
-];
+export { purgeDeprecatedModels };
+export const ACTIVE_FRONTIER_MODELS: ModelCatalogItem[] = CURATED_FRONTIER_FALLBACK;
 
 
 /** Constant-time check of `Authorization: Bearer <secret>` (hashing first equalises lengths). */
@@ -249,7 +20,10 @@ async function bearerMatches(request: Request, secret: string): Promise<boolean>
     crypto.subtle.digest('SHA-256', encoder.encode(given)),
     crypto.subtle.digest('SHA-256', encoder.encode(secret)),
   ]);
-  return given.length > 0 && crypto.subtle.timingSafeEqual(a, b);
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean;
+  };
+  return given.length > 0 && subtle.timingSafeEqual(a, b);
 }
 
 export default {
@@ -390,33 +164,75 @@ export default {
       }
     }
 
-    // 5. API 路由: 即時動態同步模型型錄 (POST /api/models/sync)
-    if (url.pathname === '/api/models/sync' && request.method === 'POST') {
+    // 5. API 路由: 讀取或同步官方模型型錄 (GET /api/models/catalog, POST /api/models/sync)
+    if (
+      (url.pathname === '/api/models/catalog' && request.method === 'GET') ||
+      (url.pathname === '/api/models/sync' && request.method === 'POST')
+    ) {
       try {
-        const force = url.searchParams.get('force') === 'true';
-        let models: ModelCatalogItem[] = [];
+        const force = request.method === 'POST' || url.searchParams.get('force') === 'true';
+        if (force && env.SYNC_TOKEN && !(await bearerMatches(request, env.SYNC_TOKEN))) {
+          return new Response(JSON.stringify({ success: false, error: 'Unauthorized' }), {
+            status: 401,
+            headers: { ...securityHeaders, 'Content-Type': 'application/json' },
+          });
+        }
+        const WEEKLY_MS = 7 * 86_400_000;
+        let snapshot: CatalogAuditSnapshot | null = null;
 
-        if (env.KV_CATALOG && !force) {
-          const cached = await env.KV_CATALOG.get('catalog:latest', 'json');
-          if (cached && Array.isArray(cached) && cached.length >= 10) {
-            models = purgeDeprecatedModels(cached as ModelCatalogItem[]);
+        if (env.KV_CATALOG) {
+          const raw = await env.KV_CATALOG.get('catalog:latest', 'json');
+          if (raw && typeof raw === 'object' && Array.isArray((raw as CatalogAuditSnapshot).models)) {
+            snapshot = raw as CatalogAuditSnapshot;
           }
         }
 
-        if (!models.length) {
-          models = purgeDeprecatedModels(ACTIVE_FRONTIER_MODELS);
+        const isStale =
+          !snapshot ||
+          !snapshot.fetchedAt ||
+          Date.now() - Date.parse(snapshot.fetchedAt) >= WEEKLY_MS;
+
+        if (force || isStale || !snapshot) {
+          snapshot = await refreshOfficialCatalog(env, snapshot);
           if (env.KV_CATALOG) {
-            await env.KV_CATALOG.put('catalog:latest', JSON.stringify(models), { expirationTtl: 86400 });
+            await env.KV_CATALOG.put('catalog:latest', JSON.stringify(snapshot), { expirationTtl: 14 * 86400 });
+            await env.KV_CATALOG.put(
+              'catalog:audit_log',
+              JSON.stringify({
+                fetchedAt: snapshot.fetchedAt,
+                verifiedDate: snapshot.verifiedDate,
+                count: snapshot.models.length,
+                added: snapshot.added,
+                removed: snapshot.removed,
+                sources: snapshot.sources,
+                errors: snapshot.errors,
+              }),
+              { expirationTtl: 30 * 86400 }
+            );
           }
+        } else {
+          snapshot = { ...snapshot, models: purgeDeprecatedModels(snapshot.models) };
         }
 
-        return new Response(JSON.stringify({ success: true, count: models.length, models }), {
-          headers: { ...securityHeaders, 'Content-Type': 'application/json' }
-        });
+        return new Response(
+          JSON.stringify({
+            success: true,
+            count: snapshot.models.length,
+            fetchedAt: snapshot.fetchedAt,
+            verifiedDate: snapshot.verifiedDate,
+            added: snapshot.added,
+            removed: snapshot.removed,
+            sources: snapshot.sources,
+            models: snapshot.models,
+          }),
+          {
+            headers: { ...securityHeaders, 'Content-Type': 'application/json' },
+          }
+        );
       } catch (err: any) {
         return new Response(JSON.stringify({ success: false, error: err.message }), {
           status: 500,
-          headers: { ...securityHeaders, 'Content-Type': 'application/json' }
+          headers: { ...securityHeaders, 'Content-Type': 'application/json' },
         });
       }
     }
@@ -429,5 +245,36 @@ export default {
     return new Response('OpenTokenUsage Edge Worker Active', {
       headers: { ...securityHeaders, 'Content-Type': 'text/plain; charset=utf-8' }
     });
+  },
+
+  async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+    ctx.waitUntil(
+      (async () => {
+        let previous: CatalogAuditSnapshot | null = null;
+        if (env.KV_CATALOG) {
+          const raw = await env.KV_CATALOG.get('catalog:latest', 'json');
+          if (raw && typeof raw === 'object' && Array.isArray((raw as CatalogAuditSnapshot).models)) {
+            previous = raw as CatalogAuditSnapshot;
+          }
+        }
+        const snapshot = await refreshOfficialCatalog(env, previous);
+        if (env.KV_CATALOG) {
+          await env.KV_CATALOG.put('catalog:latest', JSON.stringify(snapshot), { expirationTtl: 14 * 86400 });
+          await env.KV_CATALOG.put(
+            'catalog:audit_log',
+            JSON.stringify({
+              fetchedAt: snapshot.fetchedAt,
+              verifiedDate: snapshot.verifiedDate,
+              count: snapshot.models.length,
+              added: snapshot.added,
+              removed: snapshot.removed,
+              sources: snapshot.sources,
+              errors: snapshot.errors,
+            }),
+            { expirationTtl: 30 * 86400 }
+          );
+        }
+      })()
+    );
   }
 };

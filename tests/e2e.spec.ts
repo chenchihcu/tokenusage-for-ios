@@ -241,14 +241,21 @@ test.describe('3. 右手快速操作（4 個圖示）', () => {
     await expect(sheet).toHaveCount(0);
   });
 
-  test('設定：更新頻率持久化', async ({ page }) => {
+  test('設定：更新頻率持久化與舊設定自動遷移', async ({ page }) => {
     await serveQuotas(page);
+    await page.addInitScript(() => {
+      if (!window.sessionStorage.getItem('legacy_seeded')) {
+        window.localStorage.setItem('opentokenusage_refresh_interval_sec', '60');
+        window.sessionStorage.setItem('legacy_seeded', '1');
+      }
+    });
     await page.goto('/');
     await page.getByRole('button', { name: /設定/ }).click();
-    await page.getByRole('radio', { name: '5 分鐘', exact: true }).check();
+    await expect(page.getByRole('radio', { name: '10 分鐘', exact: true })).toBeChecked();
+    await page.getByRole('radio', { name: '60 分鐘', exact: true }).check();
     await page.reload();
     await page.getByRole('button', { name: /設定/ }).click();
-    await expect(page.getByRole('radio', { name: '5 分鐘', exact: true })).toBeChecked();
+    await expect(page.getByRole('radio', { name: '60 分鐘', exact: true })).toBeChecked();
   });
 
   test('左手模式：操作列移到左下，卡片內容不鏡像', async ({ page }) => {
