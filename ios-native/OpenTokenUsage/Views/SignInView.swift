@@ -36,30 +36,44 @@ final class SignInModel {
     var pastedCode = ""
 
     private var claudeAttempt: SignInService.ClaudeAttempt?
+    private var currentURL: URL?
     private var task: Task<Void, Never>?
+    private let beginCodex: @Sendable () async throws -> SignInService.CodexAttempt
+    private let finishCodex: @Sendable (SignInService.CodexAttempt) async throws -> Credential
 
-    init(provider: DirectProvider) { self.provider = provider }
+    init(
+        provider: DirectProvider,
+        beginCodex: @escaping @Sendable () async throws -> SignInService.CodexAttempt = { try await SignInService.codexBegin() },
+        finishCodex: @escaping @Sendable (SignInService.CodexAttempt) async throws -> Credential = { try await SignInService.codexFinish($0) }
+    ) {
+        self.provider = provider
+        self.beginCodex = beginCodex
+        self.finishCodex = finishCodex
+    }
 
     func start() {
         task?.cancel()
+        currentURL = nil
         switch provider {
         case .claude:
             let attempt = SignInService.claudeBegin()
             claudeAttempt = attempt
+            currentURL = attempt.url
             page = BrowserPage(url: attempt.url)
             phase = .claudePaste
         case .codex:
             phase = .working("正在向 OpenAI 取得代碼…")
             task = Task {
                 await run {
-                    let attempt = try await SignInService.codexBegin()
+                    let attempt = try await self.beginCodex()
+                    self.currentURL = attempt.url
                     self.phase = .codexCode(attempt.userCode)
-                    self.page = BrowserPage(url: attempt.url)
-                    return try await SignInService.codexFinish(attempt)
+                    return try await self.finishCodex(attempt)
                 }
             }
         case .cursor:
             let attempt = SignInService.cursorBegin()
+            currentURL = attempt.url
             page = BrowserPage(url: attempt.url)
             phase = .working("等待你在 Cursor 頁面完成登入…")
             task = Task {
@@ -69,6 +83,11 @@ final class SignInModel {
             // Settings opens RelaySetupView instead; there is no phone sign-in to start.
             phase = .failed(provider.signInSummary)
         }
+    }
+
+    func reopenPage() {
+        guard let currentURL else { return }
+        page = BrowserPage(url: currentURL)
     }
 
     func submitClaudeCode() {
@@ -140,11 +159,17 @@ struct SignInView: View {
                             .font(.title.monospaced().weight(.semibold))
                             .textSelection(.enabled)
                             .accessibilityLabel("代碼 \(code)")
-                        Button("複製代碼", systemImage: "doc.on.doc") { UIPasteboard.general.string = code }
+                        Button("複製代碼並開啟登入頁", systemImage: "doc.on.doc") {
+                            UIPasteboard.general.string = code
+                            model.reopenPage()
+                        }
+                        Button("只複製代碼", systemImage: "doc.on.clipboard") {
+                            UIPasteboard.general.string = code
+                        }
                     } header: {
                         Text("在 OpenAI 頁面輸入這組代碼")
                     } footer: {
-                        Text("完成後這裡會自動繼續，最長等待 15 分鐘。")
+                        Text("複製後點「複製代碼並開啟登入頁」，在 OpenAI 頁面登入並貼上代碼。完成後這裡會自動繼續，最長等待 15 分鐘。")
                     }
                     reopenSection
                 case .claudePaste:
@@ -201,7 +226,7 @@ struct SignInView: View {
     @ViewBuilder
     private var reopenSection: some View {
         Section {
-            Button("重新開啟登入頁", systemImage: "safari") { model.start() }
+            Button("重新開啟登入頁", systemImage: "safari") { model.reopenPage() }
         }
     }
 }

@@ -56,6 +56,8 @@ enum SignInError: LocalizedError, Equatable {
 /// The app never sees a password. None of these flows is a documented public API:
 /// they follow what the vendors' command-line tools do, and can stop working.
 enum SignInService {
+    typealias Transport = @Sendable (URLRequest) async throws -> (Int, [String: Any])
+
     // Public client identifiers of the vendors' own CLIs (not secrets).
     static let claudeClientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
     static let claudeRedirect = "https://console.anthropic.com/oauth/code/callback"
@@ -113,9 +115,10 @@ enum SignInService {
         var url: URL
     }
 
-    static func codexBegin() async throws -> CodexAttempt {
+    static func codexBegin(transport: Transport = send) async throws -> CodexAttempt {
         let (status, json) = try await postJSON("\(codexIssuer)/api/accounts/deviceauth/usercode",
-                                                ["client_id": codexClientID])
+                                                ["client_id": codexClientID],
+                                                transport: transport)
         guard status == 200 else { throw SignInError.rejected(status: status) }
         guard let id = json["device_auth_id"] as? String,
               let code = (json["user_code"] ?? json["usercode"]) as? String else {
@@ -127,15 +130,32 @@ enum SignInService {
     }
 
     /// Waits until the person approves on the vendor page, up to 15 minutes.
-    static func codexFinish(_ attempt: CodexAttempt) async throws -> Credential {
+    static func codexFinish(_ attempt: CodexAttempt,
+                            pollInterval: TimeInterval? = nil,
+                            transport: Transport = send) async throws -> Credential {
+        let interval = pollInterval ?? attempt.interval
         let deadline = Date().addingTimeInterval(15 * 60)
+        var networkFailures = 0
         while Date() < deadline {
-            try await Task.sleep(for: .seconds(attempt.interval))
-            let (status, json) = try await postJSON("\(codexIssuer)/api/accounts/deviceauth/token", [
-                "device_auth_id": attempt.deviceAuthID,
-                "user_code": attempt.userCode,
-            ])
+            try await Task.sleep(for: .seconds(interval))
+            let status: Int
+            let json: [String: Any]
+            do {
+                (status, json) = try await postJSON("\(codexIssuer)/api/accounts/deviceauth/token", [
+                    "device_auth_id": attempt.deviceAuthID,
+                    "user_code": attempt.userCode,
+                ], transport: transport)
+                networkFailures = 0
+            } catch SignInError.network {
+                networkFailures += 1
+                if networkFailures >= 3 { throw SignInError.network }
+                continue
+            }
             if status == 403 || status == 404 { continue }   // not approved yet
+            if status == 429 {
+                try await Task.sleep(for: .seconds(interval))
+                continue
+            }
             guard status == 200 else { throw SignInError.rejected(status: status) }
             guard let code = json["authorization_code"] as? String,
                   let verifier = json["code_verifier"] as? String else { throw SignInError.unexpectedResponse }
@@ -145,7 +165,7 @@ enum SignInService {
                 "redirect_uri": "\(codexIssuer)/deviceauth/callback",
                 "client_id": codexClientID,
                 "code_verifier": verifier,
-            ])
+            ], transport: transport)
             return try credential(status: tokenStatus, json: tokenJSON, keepingRefresh: nil)
         }
         throw SignInError.expired
@@ -254,25 +274,25 @@ enum SignInService {
         return nil
     }
 
-    private static func postJSON(_ url: String, _ body: [String: Any]) async throws -> (Int, [String: Any]) {
+    private static func postJSON(_ url: String, _ body: [String: Any], transport: Transport = send) async throws -> (Int, [String: Any]) {
         var request = URLRequest(url: URL(string: url)!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        return try await send(request)
+        return try await transport(request)
     }
 
-    private static func postForm(_ url: String, _ fields: [String: String]) async throws -> (Int, [String: Any]) {
+    private static func postForm(_ url: String, _ fields: [String: String], transport: Transport = send) async throws -> (Int, [String: Any]) {
         var request = URLRequest(url: URL(string: url)!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         var components = URLComponents()
         components.queryItems = fields.map { URLQueryItem(name: $0.key, value: $0.value) }
         request.httpBody = Data((components.percentEncodedQuery ?? "").utf8)
-        return try await send(request)
+        return try await transport(request)
     }
 
-    private static func send(_ request: URLRequest) async throws -> (Int, [String: Any]) {
+    static func send(_ request: URLRequest) async throws -> (Int, [String: Any]) {
         var request = request
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 20
