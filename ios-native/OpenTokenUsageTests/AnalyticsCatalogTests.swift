@@ -79,6 +79,29 @@ final class AnalyticsCatalogTests: XCTestCase {
         XCTAssertEqual(codexSeries.last?.consumed ?? -1, 7, accuracy: 0.001)
     }
 
+    func testSyncedIdleWindowReturnsZeroSeriesInsteadOfEmptyAndSkipsLegacyPoolFallback() {
+        var history = UsageHistory()
+        let now = Date(timeIntervalSince1970: 1_794_800_000)
+        let today = calendar.startOfDay(for: now)
+        history.days = [
+            UsageDay(day: today, key: "claude/claude_all", providerName: "Claude Code", poolName: "所有模型", consumed: 42),
+        ]
+        // First sync records lastReading even when delta is 0.
+        history.record([claude(weekly: 42, opus: 0)], at: now, calendar: calendar)
+
+        let fiveHour = history.series(providerId: "claude", poolId: "claude_all", tierId: "5h",
+                                      period: .day, providerName: "Claude Code", poolName: "所有模型",
+                                      now: now, calendar: calendar)
+        XCTAssertEqual(fiveHour.count, 30)
+        XCTAssertTrue(fiveHour.allSatisfy { $0.consumed == 0 })
+        XCTAssertEqual(fiveHour.first?.key, "claude/claude_all/5h")
+
+        let opus = history.series(providerId: "claude", poolId: "claude_opus", tierId: "weekly_opus",
+                                  period: .week, now: now, calendar: calendar)
+        XCTAssertEqual(opus.count, 8)
+        XCTAssertTrue(opus.allSatisfy { $0.consumed == 0 })
+    }
+
     func testSeriesNameDropsRepeatedProvider() {
         let day = Date(timeIntervalSince1970: 1_794_800_000)
         let codex = UsageDay(day: day, key: "codex/codex_main", providerName: "Codex", poolName: "Codex 用量", consumed: 1)
