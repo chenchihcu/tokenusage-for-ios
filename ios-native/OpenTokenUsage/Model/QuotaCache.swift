@@ -27,4 +27,8 @@ enum QuotaCache {
         guard let data = try? JSONEncoder().encode(Snapshot(savedAt: date, items: items)) else { return }
         try? data.write(to: url, options: .atomic)
     }
+
+    static func clear() {
+        try? FileManager.default.removeItem(at: url)
+    }
 }

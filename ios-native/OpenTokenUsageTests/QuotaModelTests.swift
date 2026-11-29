@@ -446,15 +446,65 @@ final class WidgetAlignmentTests: XCTestCase {
         XCTAssertEqual(items[2].remainingPercent, 0, accuracy: 0.001)
     }
 
+    func testStaleBoundaryTriggersAtScheduledTimelineDate() {
+        // Fractional timestamp exercises IEEE-754 ULP behavior on addingTimeInterval.
+        let savedAt = Date(timeIntervalSince1970: 1_795_825_655.123456)
+        let now = savedAt.addingTimeInterval(300)
+        let dates = QuotaWidgetContent.timelineDates(savedAt: savedAt, now: now)
+        XCTAssertEqual(dates.count, 2)
+        XCTAssertFalse(QuotaWidgetContent.isStale(savedAt: savedAt, now: dates[0]))
+        XCTAssertTrue(QuotaWidgetContent.isStale(savedAt: savedAt, now: dates[1]),
+                      "Scheduled 1-hour timeline entry must already evaluate as stale")
+        XCTAssertFalse(QuotaWidgetContent.isStale(savedAt: savedAt, now: savedAt.addingTimeInterval(3599)))
+    }
+
+    func testTimelineDatesIncludeUpcomingResetsSortedAndDeduplicated() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let savedAt = now.addingTimeInterval(-600)
+        let pastReset = now.addingTimeInterval(-60)
+        let soonReset = now.addingTimeInterval(900)
+        let staleDate = savedAt.addingTimeInterval(QuotaWidgetContent.staleAfter)
+        let laterReset = now.addingTimeInterval(7200)
+        let dates = QuotaWidgetContent.timelineDates(
+            savedAt: savedAt,
+            resetDates: [laterReset, pastReset, soonReset, soonReset, staleDate],
+            now: now
+        )
+        XCTAssertEqual(dates, [now, soonReset, staleDate, laterReset])
+    }
+
+    func testProviderQueryIncludesAllFourAgents() {
+        XCTAssertEqual(ProviderQuery.known.map(\.id), ["claude", "codex", "cursor", "antigravity"])
+        XCTAssertEqual(ProviderQuery.known.first { $0.id == "antigravity" }?.name, "Google Antigravity")
+    }
+
+    func testCacheTimestampPreservesOldDateWhenNoProviderSucceeded() {
+        let old = Date(timeIntervalSince1970: 1_800_000_000)
+        let now = old.addingTimeInterval(7200)
+        let items = SampleQuotas.items(now: old)
+
+        // Offline / all-failed / all-skipped with unchanged items: do not overwrite savedAt.
+        XCTAssertNil(QuotaStore.cacheTimestamp(previous: items, updated: items, succeeded: false,
+                                               lastUpdated: old, now: now))
+        // One provider signed out while remaining providers were skipped: save updated items with old timestamp.
+        let remaining = Array(items.dropLast())
+        XCTAssertEqual(QuotaStore.cacheTimestamp(previous: items, updated: remaining, succeeded: false,
+                                                 lastUpdated: old, now: now), old)
+        // At least one provider succeeded: stamp fresh time.
+        XCTAssertEqual(QuotaStore.cacheTimestamp(previous: items, updated: items, succeeded: true,
+                                                 lastUpdated: old, now: now), now)
+    }
+
     /// Renders both sizes to PNG when TEST_RENDER_DIR is set (xcodebuild: TEST_RUNNER_TEST_RENDER_DIR),
     /// for a visual check without placing a widget on the home screen.
     func testRenderWidgetSizes() throws {
-        let items = SampleQuotas.items()
-        let saved = Date().addingTimeInterval(-180)
+        let now = Date()
+        let items = SampleQuotas.items(now: now)
+        let saved = now.addingTimeInterval(-180)
         for (size, name, width) in [(QuotaWidgetContent.Size.small, "small", 158.0),
                                     (QuotaWidgetContent.Size.medium, "medium", 338.0)] {
             for scheme in [ColorScheme.light, .dark] {
-                let view = QuotaWidgetContent(items: items, savedAt: saved, size: size)
+                let view = QuotaWidgetContent(items: items, savedAt: saved, size: size, now: now)
                     .padding(16)
                     .frame(width: width, height: 158)
                     .background(Color(uiColor: .secondarySystemBackground))
@@ -467,6 +517,34 @@ final class WidgetAlignmentTests: XCTestCase {
                     let url = URL(fileURLWithPath: dir).appending(path: "widget-\(name)-\(scheme == .dark ? "dark" : "light").png")
                     guard let png = image.pngData() else { return XCTFail("\(name) has no PNG data") }
                     try png.write(to: url)
+                }
+            }
+        }
+        if let dir = ProcessInfo.processInfo.environment["TEST_RENDER_DIR"] {
+            // Also render stale medium (FR-14) and single-provider small pools for visual check.
+            let staleMedium = QuotaWidgetContent(items: items, savedAt: now.addingTimeInterval(-7200),
+                                                 size: .medium, now: now)
+                .padding(16)
+                .frame(width: 338, height: 158)
+                .background(Color(uiColor: .secondarySystemBackground))
+                .environment(\.colorScheme, .light)
+            let staleRenderer = ImageRenderer(content: staleMedium)
+            staleRenderer.scale = 3
+            if let png = staleRenderer.uiImage?.pngData() {
+                try png.write(to: URL(fileURLWithPath: dir).appending(path: "widget-medium-stale-light.png"))
+            }
+            if let claude = items.first(where: { $0.providerId == "claude" }) {
+                let smallPools = QuotaWidgetContent(items: QuotaWidgetContent.poolRows(claude),
+                                                    savedAt: saved, size: .small, now: now,
+                                                    keepOrder: true, prefixPool: true)
+                    .padding(16)
+                    .frame(width: 158, height: 158)
+                    .background(Color(uiColor: .secondarySystemBackground))
+                    .environment(\.colorScheme, .light)
+                let poolsRenderer = ImageRenderer(content: smallPools)
+                poolsRenderer.scale = 3
+                if let png = poolsRenderer.uiImage?.pngData() {
+                    try png.write(to: URL(fileURLWithPath: dir).appending(path: "widget-small-pools-light.png"))
                 }
             }
         }

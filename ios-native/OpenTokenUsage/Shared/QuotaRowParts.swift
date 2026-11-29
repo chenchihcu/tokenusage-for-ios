@@ -63,6 +63,29 @@ struct PoolSummary: View {
     }
 }
 
+/// Pure SwiftUI linear bar: renders in WidgetKit snapshots and `ImageRenderer`, where
+/// `ProgressView` is backed by a UIKit representable that fails to flatten.
+struct QuotaBar: View {
+    let remaining: Double
+
+    var body: some View {
+        let fraction = min(max(remaining, 0), 100) / 100
+        Capsule()
+            .fill(Color.secondary.opacity(0.22))
+            .frame(height: 4)
+            .overlay(alignment: .leading) {
+                GeometryReader { geo in
+                    Capsule()
+                        .fill(QuotaLevel(remaining: remaining).tint)
+                        .frame(width: geo.size.width * fraction)
+                        .widgetAccentable()
+                }
+            }
+            .clipShape(Capsule())
+            .accessibilityHidden(true)
+    }
+}
+
 /// Mark, remaining bar, percent. The company icon sits beside this, as the shortcut.
 struct GlanceReadout: View {
     let mark: String
@@ -71,44 +94,45 @@ struct GlanceReadout: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(mark)
-                .font(.subheadline.weight(.medium))
-                .lineLimit(1)
-                .layoutPriority(1)
-            ProgressView(value: min(max(remaining, 0), 100), total: 100)
-                .tint(QuotaLevel(remaining: remaining).tint)
-                .widgetAccentable()
-                .accessibilityHidden(true)
+            if !mark.isEmpty {
+                Text(mark)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                    .layoutPriority(1)
+            }
+            QuotaBar(remaining: remaining)
             Text(remaining / 100, format: .percent.precision(.fractionLength(0)))
                 .font(.body.monospacedDigit().weight(.medium))
                 .foregroundStyle(QuotaLevel(remaining: remaining).textTint)
+                .widgetAccentable()
                 .frame(minWidth: 44, alignment: .trailing)
-            if urgent {
-                Circle()
-                    .fill(Color.statusOrange)
-                    .frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-            }
+            Circle()
+                .fill(Color.statusOrange)
+                .frame(width: 6, height: 6)
+                .opacity(urgent ? 1 : 0)
+                .accessibilityHidden(true)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label)
     }
 
     private var label: String {
-        let base = "\(mark)，剩餘 \(Int(remaining.rounded()))%，\(QuotaLevel(remaining: remaining).label)"
+        let prefix = mark.isEmpty ? "" : "\(mark)，"
+        let base = "\(prefix)剩餘 \(Int(remaining.rounded()))%，\(QuotaLevel(remaining: remaining).label)"
         return urgent ? base + "，重置前會用完" : base
     }
 }
 
 struct ResetText: View {
     let date: Date
+    var now: Date = Date()
 
     var body: some View {
-        Self.text(date)
+        Self.text(date, now: now)
     }
 
-    static func text(_ date: Date) -> Text {
-        date > Date()
+    static func text(_ date: Date, now: Date = Date()) -> Text {
+        date > now
             ? Text("\(date, style: .relative)後重置")
             : Text("重置時間已過 · \(date, format: .dateTime.month().day().hour().minute())")
     }

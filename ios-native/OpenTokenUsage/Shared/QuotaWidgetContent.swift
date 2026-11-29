@@ -23,7 +23,21 @@ struct QuotaWidgetContent: View {
 
     static func isStale(savedAt: Date?, now: Date) -> Bool {
         guard let savedAt else { return false }
-        return now.timeIntervalSince(savedAt) > staleAfter
+        return now >= savedAt.addingTimeInterval(staleAfter)
+    }
+
+    /// Timeline entries for cached figures: now, any upcoming reset timestamps (so countdowns
+    /// stop instead of counting up past zero), and once more when data turns an hour old (FR-14).
+    static func timelineDates(savedAt: Date?, resetDates: [Date] = [], now: Date = Date()) -> [Date] {
+        var dates = [now]
+        if let savedAt {
+            let stale = savedAt.addingTimeInterval(staleAfter)
+            if stale > now { dates.append(stale) }
+        }
+        for reset in resetDates where reset > now {
+            dates.append(reset)
+        }
+        return Array(Set(dates)).sorted()
     }
 
     /// One provider's pools as widget rows. Each row keeps that pool, so its mark is the pool's tightest window.
@@ -59,14 +73,13 @@ struct QuotaWidgetContent: View {
         } else {
             let ordered = keepOrder ? items : ProviderStyle.vendorOrdered(items, id: \.providerId)
             let rows = Array(ordered.prefix(Self.maxRows))
-            VStack(alignment: .leading, spacing: size == .small ? 10 : 7) {
+            VStack(alignment: .leading, spacing: size == .small ? 9 : 7) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, item in
-                    WidgetGlanceRow(quota: item, badge: size == .small ? 22 : 26, prefixPool: prefixPool)
+                    WidgetGlanceRow(quota: item, size: size, badge: size == .small ? 22 : 26,
+                                    prefixPool: prefixPool, now: now)
                 }
                 Spacer(minLength: 0)
-                // The medium height has no room under three rows (FR-W8); the app and the
-                // small widget show freshness.
-                if size == .small, let savedAt {
+                if let savedAt {
                     (stale ? Text("\(savedAt, format: .dateTime.hour().minute()) 的資料")
                            : Text("更新於 \(savedAt, style: .relative)前"))
                         .font(.caption2)
@@ -79,33 +92,70 @@ struct QuotaWidgetContent: View {
     }
 }
 
-/// Company icon, bottleneck mark, bar, percent. One line, same as the 額度 row.
+/// Company icon, bottleneck mark, bar, percent. Single line on medium; compact two-line stack on
+/// small so long marks (`Auto月`, `Gemini5h`) never truncate and the bar keeps full width.
 private struct WidgetGlanceRow: View {
     let quota: ProviderQuota
+    let size: QuotaWidgetContent.Size
     var badge: CGFloat
     /// A widget set to one agent lists that agent's pools, so each mark keeps the pool name.
     var prefixPool = false
+    var now: Date
 
     var body: some View {
-        let window = Glance.bottleneck(quota, forcePrefix: prefixPool)
+        let window = Glance.bottleneck(quota, forcePrefix: prefixPool, now: now)
         HStack(spacing: 8) {
             ProviderBadge(id: quota.providerId, name: quota.name, base: badge)
             if let window {
-                GlanceReadout(mark: window.mark, remaining: window.remaining, urgent: window.urgent)
+                if size == .small {
+                    smallReadout(mark: window.mark, remaining: window.remaining, urgent: window.urgent)
+                } else {
+                    GlanceReadout(mark: window.mark, remaining: window.remaining, urgent: window.urgent)
+                }
             } else if quota.isUnsupportedPlan {
                 Text("這個方案目前無法顯示額度")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            } else if size == .small {
+                smallReadout(mark: "", remaining: quota.remainingPercent, urgent: false)
+            } else {
+                GlanceReadout(mark: "", remaining: quota.remainingPercent, urgent: false)
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label(window))
     }
 
+    private func smallReadout(mark: String, remaining: Double, urgent: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                if !mark.isEmpty {
+                    Text(mark)
+                        .font(.caption.weight(.medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 2)
+                Text(remaining / 100, format: .percent.precision(.fractionLength(0)))
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(QuotaLevel(remaining: remaining).textTint)
+                    .widgetAccentable()
+                    .fixedSize()
+                Circle()
+                    .fill(Color.statusOrange)
+                    .frame(width: 5, height: 5)
+                    .opacity(urgent ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            QuotaBar(remaining: remaining)
+        }
+    }
+
     private func label(_ window: GlanceWindow?) -> String {
         guard let window else {
-            return quota.isUnsupportedPlan ? "\(quota.name)，這個方案目前無法顯示額度" : quota.name
+            if quota.isUnsupportedPlan { return "\(quota.name)，這個方案目前無法顯示額度" }
+            return "\(quota.name)，剩餘 \(Int(quota.remainingPercent.rounded()))%，\(quota.level.label)"
         }
         let base = "\(quota.name)，\(window.mark)，剩餘 \(Int(window.remaining.rounded()))%，\(QuotaLevel(remaining: window.remaining).label)"
         return window.urgent ? base + "，重置前會用完" : base

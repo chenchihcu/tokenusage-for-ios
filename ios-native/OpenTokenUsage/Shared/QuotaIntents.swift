@@ -52,11 +52,12 @@ struct ProviderEntity: AppEntity {
 }
 
 struct ProviderQuery: EntityQuery {
-    /// The three the phone can sign in to, whether or not signed in now.
+    /// All four agents supported by the app (Claude Code, Codex, Cursor, and Mac-relayed Antigravity).
     static let known: [ProviderEntity] = [
         ProviderEntity(id: "claude", name: "Claude Code"),
         ProviderEntity(id: "codex", name: "Codex"),
         ProviderEntity(id: "cursor", name: "Cursor"),
+        ProviderEntity(id: "antigravity", name: "Google Antigravity"),
     ]
 
     func entities(for identifiers: [String]) async throws -> [ProviderEntity] {

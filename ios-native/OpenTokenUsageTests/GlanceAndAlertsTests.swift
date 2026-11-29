@@ -1,3 +1,4 @@
+import ActivityKit
 import XCTest
 @testable import OpenTokenUsage
 
@@ -238,6 +239,26 @@ final class GlanceAndAlertsTests: XCTestCase {
         let action = ResetActivity.action(ref: "cursor|all|5h", current: state, items: [item(used: 10)],
                                           dataDate: now, now: now)
         XCTAssertEqual(action, .end(dismissAt: now))
+    }
+
+    func testActivityUpdateIncludesStaleStateForPostResetDismissal() {
+        XCTAssertTrue(ResetActivity.shouldMaintain(.active))
+        XCTAssertTrue(ResetActivity.shouldMaintain(.stale))
+        XCTAssertFalse(ResetActivity.shouldMaintain(.ended))
+        XCTAssertFalse(ResetActivity.shouldMaintain(.dismissed))
+    }
+
+    func testActivityVoiceOverDoesNotClaimResetWhenResetDateIsNil() {
+        let nilReset = ResetCountdownAttributes.ContentState(remaining: 40, resetDate: nil, dataDate: now)
+        let spokenNil = ResetActivity.spokenLabel(providerName: "Claude Code", windowLabel: "5 小時",
+                                                  state: nilReset, isStale: false, now: now)
+        XCTAssertEqual(spokenNil, "Claude Code 5 小時，剩餘 40%")
+        XCTAssertFalse(spokenNil.contains("已重置"))
+
+        let pastReset = ResetCountdownAttributes.ContentState(remaining: 0, resetDate: now.addingTimeInterval(-60), dataDate: now)
+        let spokenPast = ResetActivity.spokenLabel(providerName: "Claude Code", windowLabel: "5 小時",
+                                                   state: pastReset, isStale: true, now: now)
+        XCTAssertEqual(spokenPast, "Claude Code 5 小時，剩餘 0%，已重置")
     }
 
     // MARK: FR-4

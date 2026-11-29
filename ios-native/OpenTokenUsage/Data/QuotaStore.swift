@@ -124,6 +124,16 @@ final class QuotaStore {
 
     func status(for providerId: String) -> ProviderStatus? { providerStatus[providerId] }
 
+    /// Decides whether a refresh should write `QuotaCache` and which `savedAt` timestamp to use.
+    /// Keeps the previous timestamp when no provider succeeded (offline/failed/skipped) so FR-14
+    /// stale dimming is never defeated by repeated failed refreshes.
+    nonisolated static func cacheTimestamp(previous: [ProviderQuota], updated: [ProviderQuota],
+                                           succeeded: Bool, lastUpdated: Date?, now: Date) -> Date? {
+        if succeeded { return now }
+        if previous != updated { return lastUpdated ?? now }
+        return nil
+    }
+
     /// `force` is a person asking (pull, button): it ignores the per-provider floor
     /// but still honours a 429 back-off. `only` refreshes one provider and keeps its floor (FR-6).
     func refresh(force: Bool = false, only: DirectProvider? = nil) async {
@@ -149,16 +159,22 @@ final class QuotaStore {
                 blockedUntil[provider] = result.retryAfter[provider].map { now.addingTimeInterval($0) }
             }
             recordStatus(result, at: now)
+            let previousItems = items
             items = result.items
-            if !result.asked.isEmpty { lastUpdated = Date() }
+            let finish = Date()
+            if !result.succeeded.isEmpty { lastUpdated = finish }
             // One failing provider shows on its own row (FR-4); the banner is for "nothing worked".
             if only == nil {
                 state = result.succeeded.isEmpty ? result.firstError.map { .failed($0) } ?? .idle : .idle
             }
             refreshCount += 1
-            QuotaCache.save(result.items)
-            WidgetCenter.shared.reloadAllTimelines()
-            ControlCenter.shared.reloadAllControls()
+            if let cacheDate = Self.cacheTimestamp(previous: previousItems, updated: result.items,
+                                                   succeeded: !result.succeeded.isEmpty,
+                                                   lastUpdated: lastUpdated, now: finish) {
+                QuotaCache.save(result.items, at: cacheDate)
+                WidgetCenter.shared.reloadAllTimelines()
+                ControlCenter.shared.reloadAllControls()
+            }
             ResetAlerts.check(result.items)
             await AlertCenter.sync(result.items)
             await ResetActivity.update(with: result.items)
@@ -167,7 +183,14 @@ final class QuotaStore {
                 UsageHistoryStore.save(history)
             }
         } catch let error as QuotaClientError {
-            if error == .notConfigured { items = [] }
+            if error == .notConfigured {
+                items = []
+                lastUpdated = nil
+                QuotaCache.clear()
+                WidgetCenter.shared.reloadAllTimelines()
+                ControlCenter.shared.reloadAllControls()
+                await ResetActivity.update(with: [])
+            }
             if only == nil { state = .failed(error) }
         } catch {
             if only == nil { state = .failed(.badResponse) }

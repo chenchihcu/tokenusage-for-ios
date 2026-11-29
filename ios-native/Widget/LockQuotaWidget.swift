@@ -23,15 +23,25 @@ struct LockProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: LockWidgetIntent, in context: Context) async -> LockEntry {
-        let real = entry(configuration, at: Date())
+        let now = Date()
+        let real = entry(configuration, snapshot: QuotaCache.load(), at: now)
         if context.isPreview, real.content == .empty { return placeholder(in: context) }
         return real
     }
 
     func timeline(for configuration: LockWidgetIntent, in context: Context) async -> Timeline<LockEntry> {
-        let savedAt = QuotaCache.load()?.savedAt
-        let entries = QuotaTimeline.dates(savedAt: savedAt).map { entry(configuration, at: $0) }
-        return Timeline(entries: entries, policy: .after(Date().addingTimeInterval(30 * 60)))
+        let now = Date()
+        let snapshot = QuotaCache.load()
+        let items = snapshot?.items ?? []
+        let resetDates: [Date]
+        if let ref = configuration.window?.id {
+            resetDates = QuotaWindows.find(ref, in: items)?.resetDate.map { [$0] } ?? []
+        } else {
+            resetDates = QuotaWindows.all(items).compactMap(\.resetDate)
+        }
+        let entries = QuotaTimeline.dates(savedAt: snapshot?.savedAt, resetDates: resetDates, now: now)
+            .map { entry(configuration, snapshot: snapshot, at: $0) }
+        return Timeline(entries: entries, policy: .after(now.addingTimeInterval(30 * 60)))
     }
 
     static func content(ref: String?, items: [ProviderQuota], now: Date) -> LockEntry.Content {
@@ -46,8 +56,7 @@ struct LockProvider: AppIntentTimelineProvider {
         return QuotaWindows.find(ref, in: items).map { .window($0) } ?? .missingWindow
     }
 
-    private func entry(_ configuration: LockWidgetIntent, at date: Date) -> LockEntry {
-        let snapshot = QuotaCache.load()
+    private func entry(_ configuration: LockWidgetIntent, snapshot: QuotaCache.Snapshot?, at date: Date) -> LockEntry {
         return LockEntry(date: date,
                          content: Self.content(ref: configuration.window?.id, items: snapshot?.items ?? [], now: date),
                          savedAt: snapshot?.savedAt)
@@ -109,7 +118,7 @@ struct LockQuotaView: View {
                     if stale, let savedAt = entry.savedAt {
                         Text("\(savedAt, format: .dateTime.hour().minute()) 的資料").font(.caption2)
                     } else if let reset = window.resetDate {
-                        ResetText.text(reset).font(.caption2).lineLimit(1)
+                        ResetText.text(reset, now: entry.date).font(.caption2).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
