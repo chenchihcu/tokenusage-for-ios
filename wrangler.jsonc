@@ -21,6 +21,9 @@
       "id": "dde703e1cb314858be3478285c75ea57"
     }
   ],
+  "triggers": {
+    "crons": ["0 3 * * 1"]
+  },
   "migrations": [
     {
       "tag": "v1",

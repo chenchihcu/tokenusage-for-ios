@@ -1,3 +1,5 @@
+/// <reference types="@cloudflare/workers-types" />
+
 export interface Env {
   ASSETS: Fetcher;
   DB: D1Database;
@@ -6,6 +8,11 @@ export interface Env {
   /** When set, POST /api/quotas/sync requires `Authorization: Bearer <SYNC_TOKEN>`. */
   SYNC_TOKEN?: string;
   ANTIGRAVITY_REFRESH_TOKEN?: string;
+  /** Optional official vendor API keys for weekly /v1/models self-correction Cron. */
+  OPENAI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  XAI_API_KEY?: string;
 }
 
 export interface MetricItem {
@@ -44,4 +51,6 @@ export interface ModelCatalogItem {
   cost_per_m_output: number;
   status: 'active';
   verified_date: string;
+  retires?: string;
+  source?: 'official_api' | 'curated';
 }
