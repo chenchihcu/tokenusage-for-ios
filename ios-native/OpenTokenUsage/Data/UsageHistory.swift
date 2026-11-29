@@ -107,13 +107,29 @@ struct UsageHistory: Codable, Equatable {
     /// Contiguous calendar buckets for one window (last 30 days / 8 weeks / 12 months),
     /// filling idle buckets with 0 and falling back to legacy pool-level keys if needed.
     func series(providerId: String, poolId: String, tierId: String, period: Period,
+                providerName: String? = nil, poolName: String? = nil,
                 now: Date = Date(), calendar: Calendar = .current) -> [UsageDay] {
         let allTotals = totals(by: period, calendar: calendar)
         let tierKey = Self.key(providerId: providerId, poolId: poolId, tierId: tierId)
         let legacyKey = Self.key(providerId: providerId, poolId: poolId)
         let tierTotals = allTotals.filter { $0.key == tierKey }
-        let matched = tierTotals.isEmpty ? allTotals.filter { $0.key == legacyKey } : tierTotals
-        guard let template = matched.first else { return [] }
+        let hasTierReading = lastReading[tierKey] != nil
+        let matched: [UsageDay]
+        if !tierTotals.isEmpty {
+            matched = tierTotals
+        } else if hasTierReading {
+            matched = []
+        } else {
+            matched = allTotals.filter { $0.key == legacyKey }
+        }
+        let template: (key: String, providerName: String, poolName: String)
+        if let first = matched.first {
+            template = (first.key, first.providerName, first.poolName)
+        } else if hasTierReading || (providerName != nil && poolName != nil) {
+            template = (tierKey, providerName ?? providerId, poolName ?? poolId)
+        } else {
+            return []
+        }
 
         let count: Int
         switch period {
