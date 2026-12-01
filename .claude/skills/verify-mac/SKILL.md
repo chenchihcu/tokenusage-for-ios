@@ -12,10 +12,13 @@ scripts/verify-mac.sh web      # tsc, vite build, Worker bundle (dry run), Playw
 scripts/verify-mac.sh ios      # xcodegen, then XCTest on the dedicated simulator
 scripts/verify-mac.sh shots    # build, then portrait dark/light + landscape dark, every display
 scripts/verify-mac.sh          # all of the above
+scripts/verify-mac.sh ui       # UI Acceptance Gate: XCUITest flows, layout rules, screenshot diff
 ```
 
 Pick the narrowest target that covers the change: `web` for `src/`, `tests/` or `scripts/`;
-`ios` for `ios-native/`; add `shots` for any visible iOS change. Measured on this Mac
+`ios` for `ios-native/`; add `shots` for any visible iOS change. Any `ios-native/` change also
+needs `ui` until it passes: the commit/push hooks require `.ui-gate/ios/result.json` (rules in
+the `validate-app-ui` skill, `references/ios-gate.md`). Measured on this Mac
 (2026-11-27): `web` about 6 s; the first `ios` run about 20 min (simulator creation plus a cold
 build); `shots` alone about 7 min. Run `ios` and `shots` in the background.
 

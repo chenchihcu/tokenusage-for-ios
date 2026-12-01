@@ -18,16 +18,11 @@ struct AnalyticsView: View {
                 Section {
                     HStack {
                         ForEach(DirectProvider.allCases) { provider in
-                            Button {
+                            BadgeButton(provider: provider, base: 32, dimmed: provider.rawValue != providerId,
+                                        label: provider.name, selected: provider.rawValue == providerId) {
                                 providerId = provider.rawValue
                                 windowId = nil
-                            } label: {
-                                ProviderBadge(id: provider.rawValue, name: provider.name, base: 32)
-                                    .opacity(provider.rawValue == providerId ? 1 : 0.35)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(provider.name)
-                            .accessibilityAddTraits(provider.rawValue == providerId ? .isSelected : [])
                             Spacer(minLength: 0)
                         }
                     }

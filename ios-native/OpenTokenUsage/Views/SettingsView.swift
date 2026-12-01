@@ -121,20 +121,14 @@ struct SettingsView: View {
             Section {
                 HStack {
                     ForEach(DirectProvider.allCases) { provider in
-                        Button {
+                        BadgeButton(provider: provider, base: 36, dimmed: !signedIn.contains(provider),
+                                    label: signedIn.contains(provider) ? "\(provider.name)，帳號" : "\(provider.name)，登入") {
                             if signedIn.contains(provider) {
                                 account = provider
                             } else {
                                 signingIn = provider
                             }
-                        } label: {
-                            ProviderBadge(id: provider.rawValue, name: provider.name, base: 36)
-                                .opacity(signedIn.contains(provider) ? 1 : 0.35)
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(signedIn.contains(provider)
-                            ? "\(provider.name)，帳號"
-                            : "\(provider.name)，登入")
                         Spacer(minLength: 0)
                     }
                 }
@@ -166,6 +160,7 @@ struct SettingsView: View {
                     .font(.caption)
             }
             .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle()) // the whole 44 pt frame is tappable, not only the glyphs
         }
         .buttonStyle(.plain)
     }

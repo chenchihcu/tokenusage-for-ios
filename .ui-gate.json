@@ -85,5 +85,65 @@
       "flows": ["tests/flows/sync-api.flow.spec.ts"],
       "persists": true
     }
-  ]
+  ],
+  "ios": {
+    "$comment": "iOS UI Acceptance Gate (spec 2026-11-27-04). Run: scripts/verify-mac.sh ui (or ui-gate.mjs --platform ios).",
+    "watch": ["ios-native/**"],
+    "project": {
+      "dir": "ios-native",
+      "generate": "xcodegen generate --quiet",
+      "xcodeproj": "OpenTokenUsage.xcodeproj",
+      "scheme": "OpenTokenUsageUIGate"
+    },
+    "uiTests": { "dir": "ios-native/OpenTokenUsageUIGateTests", "target": "OpenTokenUsageUIGateTests", "screensTest": "UIGateScreens" },
+    "app": {
+      "bundleId": "com.chihfu.opentokenusage",
+      "process": "OpenTokenUsage",
+      "launchArguments": ["-ui_gate_fixture", "sample", "-opentokenusage_sample_data", "YES"],
+      "ready": "button:額度"
+    },
+    "simulator": "OTU Verify",
+    "baselineDir": "ios-native/UIGateBaselines",
+    "screens": ["quotas", "detail", "resets-sheet", "signin-sheet", "analytics", "catalog", "settings", "settings-refresh"],
+    "mask": [
+      { "type": "other:選中視窗的用量趨勢", "reason": "分析 chart: its date axis and weekly bars follow the real calendar, so its pixels change every week. Its data is checked by the unit tests and the page layout by G3." }
+    ],
+    "coverageIgnore": [
+      { "path": "ios-native/OpenTokenUsageTests/**", "reason": "unit tests, run by scripts/verify-mac.sh ios" },
+      { "path": "ios-native/Widget/**", "reason": "the widget runs outside the app; XCUITest cannot place it. Check it on the phone and report it as not verified (device)" },
+      { "path": "ios-native/README.md", "reason": "documentation" }
+    ],
+    "features": [
+      {
+        "name": "quotas",
+        "paths": [
+          "ios-native/OpenTokenUsage/Views/QuotaListView.swift", "ios-native/OpenTokenUsage/Views/QuotaDetailView.swift",
+          "ios-native/OpenTokenUsage/Views/ScrollToTop.swift", "ios-native/OpenTokenUsage/Data/**",
+          "ios-native/OpenTokenUsage/Model/**", "ios-native/OpenTokenUsage/Shared/**"
+        ],
+        "flows": ["QuotaFlows"]
+      },
+      {
+        "name": "navigation",
+        "paths": [
+          "ios-native/OpenTokenUsage/Views/RootView.swift", "ios-native/OpenTokenUsage/App/**",
+          "ios-native/OpenTokenUsage/Views/AnalyticsView.swift", "ios-native/OpenTokenUsage/Views/ModelCatalogView.swift",
+          "ios-native/OpenTokenUsage/Views/BadgeButton.swift", "ios-native/OpenTokenUsage/*.plist", "ios-native/OpenTokenUsage/*.entitlements",
+          "ios-native/OpenTokenUsage/Resources/**", "ios-native/project.yml", "ios-native/.gitignore"
+        ],
+        "flows": ["NavigationFlows"]
+      },
+      {
+        "name": "settings",
+        "paths": ["ios-native/OpenTokenUsage/Views/SettingsView.swift", "ios-native/OpenTokenUsage/Views/BadgeButton.swift", "ios-native/OpenTokenUsage/Data/AppSettings.swift"],
+        "flows": ["SettingsFlows"],
+        "persists": true
+      },
+      {
+        "name": "sign-in",
+        "paths": ["ios-native/OpenTokenUsage/Views/SignInView.swift", "ios-native/OpenTokenUsage/Data/SignIn.swift"],
+        "flows": ["SignInFlows"]
+      }
+    ]
+  }
 }

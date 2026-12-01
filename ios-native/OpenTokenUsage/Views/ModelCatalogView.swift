@@ -55,7 +55,7 @@ struct ModelCatalogView: View {
     private var agentRow: some View {
         HStack {
             ForEach(DirectProvider.allCases) { provider in
-                Button {
+                BadgeButton(provider: provider, base: 32, dimmed: !isOn(provider), label: provider.name) {
                     search = ""
                     if provider == .cursor {
                         vendor = nil
@@ -64,12 +64,7 @@ struct ModelCatalogView: View {
                         vendor = vendor == match && !showsCursor ? nil : match
                         showsCursor = false
                     }
-                } label: {
-                    ProviderBadge(id: provider.rawValue, name: provider.name, base: 32)
-                        .opacity(isOn(provider) ? 1 : 0.35)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(provider.name)
                 Spacer(minLength: 0)
             }
         }

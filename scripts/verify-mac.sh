@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 # verify-mac.sh — local Mac verification for OpenTokenUsage: web, Worker bundle and native iOS.
 #
-# Usage: scripts/verify-mac.sh [all|web|ios|shots] ...      (default: all)
+# Usage: scripts/verify-mac.sh [all|web|ios|shots|ui] ...      (default: all = web ios shots)
 #   web    tsc, vite build, Worker bundle (wrangler --dry-run), Playwright, Python script tests
 #   ios    xcodegen, then xcodebuild test on a dedicated simulator (xcresult kept)
 #   shots  light/dark portrait and dark landscape screenshots of every display, unsigned layout
+#   ui     UI Acceptance Gate for the iOS app (validate-app-ui skill, .ui-gate.json › ios): XCUITest
+#          flows that tap through the app, layout rules and screenshot diff; writes
+#          .ui-gate/ios/result.json, which the commit/push hooks require. About 15 min.
+#
+# Simulator lock: ios, shots and ui hold ~/Library/Caches/otu-verify/ui-gate.lock while they use
+# the dedicated simulator, so two runs never drive it at the same time (the second one waits).
 #
 # Every gate runs even when an earlier one fails. Exit 1 if any gate FAILED, 2 if none failed but
 # one was BLOCKED (a prerequisite is missing), 0 if all passed.
@@ -146,11 +152,27 @@ print("create", want, best["identifier"])
   xcrun simctl bootstatus "$UDID" -b
 }
 
+SIM_LOCK="$CACHE/ui-gate.lock"
+LOCK_HELD=0
+lock_sim() { # wait for the shared simulator lock (the UI gate's ios-gate.py takes the same one)
+  [ "$LOCK_HELD" = 1 ] && return 0
+  exec 9>>"$SIM_LOCK" || return 1
+  echo "==> simulator lock ($SIM_LOCK; waits while a UI gate run uses the simulator)"
+  # flock on fd 9 belongs to the open file, so it stays held by this shell until exit or unlock_sim.
+  python3 -I -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' || return 1
+  LOCK_HELD=1
+}
+unlock_sim() { [ "$LOCK_HELD" = 1 ] && exec 9>&-; LOCK_HELD=0; }
+
 ensure_sim() { # pick or create the dedicated simulator once per invocation
   [ -n "$UDID" ] && return 0
   [ "$SIM_TRIED" = 1 ] && return 1
   SIM_TRIED=1
   local start=$SECONDS
+  if ! lock_sim; then
+    record simulator BLOCKED 0 "could not take $SIM_LOCK"
+    return 1
+  fi
   if pick_sim >"$RUN/logs/simulator.log" 2>&1; then
     record simulator PASS $((SECONDS - start)) "$SIM_LABEL $UDID"
     return 0
@@ -265,6 +287,25 @@ shot_gates() {
   run_gate screenshots "$SHOTS (all-black displays moved to unlit/)" -- shots_all
 }
 
+# ---------------------------------------------------------------- ui (UI Acceptance Gate)
+
+ui_gates() {
+  local runner="$HOME/.agents/skills/validate-app-ui/scripts/ui-gate.mjs"
+  if [ ! -f "$runner" ]; then
+    record ui-gate BLOCKED 0 "validate-app-ui skill missing in ~/.agents/skills (sync the shared skills)"
+    return
+  fi
+  if ! command -v node >/dev/null; then
+    record ui-gate BLOCKED 0 "node not on PATH"
+    return
+  fi
+  unlock_sim # the gate takes the simulator lock itself
+  UDID="" SIM_TRIED=0
+  run_gate ui-gate ".ui-gate/ios/result.json (report under .ui-gate/ios/report/)" -- \
+    node "$runner" --repo "$ROOT" --platform ios
+  tail -n 30 "$RUN/logs/ui-gate.log" 2>/dev/null | grep -E '^\[UI GATE|^  G[0-5]|^     - |NOT VERIFIED' | sed 's/^/    /'
+}
+
 # ---------------------------------------------------------------- main
 
 [ $# -eq 0 ] && set -- all
@@ -274,7 +315,8 @@ for arg in "$@"; do
     web) web_gates ;;
     ios) ios_gates ;;
     shots) shot_gates ;;
-    *) echo "unknown target: $arg (use all, web, ios or shots)"; exit 64 ;;
+    ui) ui_gates ;;
+    *) echo "unknown target: $arg (use all, web, ios, shots or ui)"; exit 64 ;;
   esac
 done
 
