@@ -104,7 +104,28 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  # UI Acceptance Gate (validate-app-ui): XCUITest flows that operate the app on a simulator.
+  # Run by `scripts/verify-mac.sh ui`; the unit-test scheme below stays fast.
+  OpenTokenUsageUIGateTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: OpenTokenUsageUIGateTests
+    dependencies:
+      - target: OpenTokenUsage
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: OpenTokenUsage
 schemes:
+  OpenTokenUsageUIGate:
+    build:
+      targets:
+        OpenTokenUsage: all
+        OpenTokenUsageUIGateTests: [test]
+    test:
+      targets:
+        - OpenTokenUsageUIGateTests
   OpenTokenUsage:
     build:
       targets:

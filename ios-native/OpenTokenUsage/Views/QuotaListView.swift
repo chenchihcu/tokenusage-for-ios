@@ -97,15 +97,23 @@ private struct AgentGlanceRow: View {
         .contextMenu { ProviderActions(store: store, providerId: provider.rawValue) }
     }
 
+    /// The badge is 28 pt (scaled with text size); its touch target grows to 44×44 pt (HIG) and the
+    /// negative padding gives the space back, so the row's layout does not move.
+    @ScaledMetric(relativeTo: .headline) private var badgeScale: CGFloat = 1
+    private var touchGrow: CGFloat { max(0, (44 - 28 * badgeScale) / 2) }
+
     @ViewBuilder
     private var shortcut: some View {
         if hasAccess {
             NavigationLink(value: provider.rawValue) {
                 ProviderBadge(id: provider.rawValue, name: provider.name, base: 28)
+                    .padding(touchGrow)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .navigationLinkIndicatorVisibility(.hidden)
             .accessibilityLabel("\(provider.name)，詳細內容")
+            .padding(-touchGrow)
         } else {
             Button {
                 if sizeClass == .regular {
@@ -115,9 +123,12 @@ private struct AgentGlanceRow: View {
                 }
             } label: {
                 ProviderBadge(id: provider.rawValue, name: provider.name, base: 28)
+                    .padding(touchGrow)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(provider.name)，登入")
+            .padding(-touchGrow)
         }
     }
 

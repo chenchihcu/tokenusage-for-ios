@@ -66,7 +66,21 @@ final class QuotaStore {
     private let monitor = NWPathMonitor()
     private var autoRefreshTask: Task<Void, Never>?
 
+    #if DEBUG
+    /// UI Acceptance Gate fixture (validate-app-ui skill): launched with `-ui_gate_fixture sample`,
+    /// the app shows the sample rows and never calls the network, so every gate run sees the same
+    /// screens without a sign-in. Debug builds only; a release build ignores the argument.
+    static let uiGateFixture = UserDefaults.standard.string(forKey: "ui_gate_fixture") == "sample"
+    #else
+    static let uiGateFixture = false
+    #endif
+
     init() {
+        if Self.uiGateFixture {
+            items = SampleData.items()
+            lastUpdated = Date()
+            return
+        }
         if let snapshot = QuotaCache.load() {
             items = snapshot.items
             lastUpdated = snapshot.savedAt
@@ -137,6 +151,12 @@ final class QuotaStore {
     /// `force` is a person asking (pull, button): it ignores the per-provider floor
     /// but still honours a 429 back-off. `only` refreshes one provider and keeps its floor (FR-6).
     func refresh(force: Bool = false, only: DirectProvider? = nil) async {
+        if Self.uiGateFixture {
+            items = SampleData.items()
+            lastUpdated = Date()
+            refreshCount += 1
+            return
+        }
         if let only {
             guard state != .loading, !refreshingOne.contains(only), nextAllowed(only) == nil else { return }
         } else {
@@ -240,7 +260,7 @@ final class QuotaStore {
     func refreshCatalogIfDue(force: Bool = false) async {
         let raw = UserDefaults.standard.string(forKey: SettingsKey.catalogSchedule) ?? ""
         let schedule = ModelCatalog.Schedule(rawValue: raw) ?? .weekly
-        guard !isUpdatingCatalog, isOnline, force || catalog.isDue(schedule) else { return }
+        guard !Self.uiGateFixture, !isUpdatingCatalog, isOnline, force || catalog.isDue(schedule) else { return }
         isUpdatingCatalog = true
         defer { isUpdatingCatalog = false }
         do {
