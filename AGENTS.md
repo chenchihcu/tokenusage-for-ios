@@ -25,3 +25,33 @@
 - **規則**：`src/worker/index.ts` 新增任何會寫入 KV/D1 或強制觸發上游 API 的端點或參數（例如 `POST /api/models/sync`、`?force=true`）時，必須套用 `bearerMatches(request, env.SYNC_TOKEN)` 驗證。
   - **檢查**：未攜帶有效 `Authorization: Bearer` 呼叫上述路由回傳 `401`，且已納入 `tests/flows/sync-api.flow.spec.ts`。
   - **出處**：`2dc14202`（2026-11-28 release audit）。
+
+## Code Review Rules
+
+審查 PR 時逐項核對；任一項不符就要求修正，不以「之後再補」放行。規則依據：`README.md`、`package.json`、`.github/workflows/` 與本檔既有紅線（2026-12-24 盤點）。
+
+### 判定邏輯與資料真實性
+- 只顯示真實資料：畫面只能呈現 `/api/quotas` 或各服務實際查詢回傳的資料，不得加入內建範例數字、假額度或推測值充當現況。
+- 缺資料要明示狀態，不得補猜：無資料顯示「尚無額度資料」／「未設定」；供應商未提供免費重置次數顯示「不提供」；重置時間已過但尚無新資料顯示「已到重置時間」，不得誤標 FREE。
+- 告警判定維持 README 定義（只看剩餘 ≤ 20%）；改動門檻、剩餘比例或免費重置次數的計算時，PR 必須說明依據並附對應測試。
+- 舊 Capacitor 外殼 `ios/` 已於 v1.4.0 移除；新功能只進 `ios-native/`（正式版）或 `src/`（網站版／Worker），不得在已移除的外殼上續作。
+
+### 時區
+- 日期、重置時間與「資料時間」的顯示與判定以 `Asia/Taipei` 為準；審查 UTC 轉換、跨日與重置時刻前後的邊界，避免用 UTC 日期直接判定是否已重置。
+
+### 成本與上游呼叫閘門
+- `src/worker/index.ts` 新增會寫入 KV/D1 或強制觸發上游 API 的端點或參數（例如 `POST /api/models/sync`、`?force=true`），必須套用 `bearerMatches(request, env.SYNC_TOKEN)` 驗證；未攜帶有效 `Authorization: Bearer` 必須回 `401`，並納入 `tests/flows/sync-api.flow.spec.ts`。
+- 提高更新頻率、新增輪詢或強制同步前，PR 必須說明對上游服務額度與 Worker 用量的影響；不得以無上限重試或高頻輪詢換取即時性。
+- 登入憑證、`SYNC_TOKEN` 與各服務 token 不得寫入 repo、log 或截圖；驗證失敗一律 fail-closed（拒絕執行），不得 fallback 成放行或使用範例資料。
+
+### 權限與刪除（fail-closed）
+- 涉及帳號登入、資料刪除、KV/D1 寫入或 Worker 部署（`npm run worker:deploy`）的改動，權限或前置條件不明時先停下確認，不得預設放行。
+- 刪除或覆寫既有資料前必須有明確範圍與確認；審查時檢查是否有誤刪其他帳號／服務資料的路徑。
+
+### 測試與合併流程
+- 改 `ios-native/**`：PR 會觸發 `build-ios.yml`（未簽名 IPA 建置）與 `ios-simulator-screenshots.yml`（模擬器單元測試與截圖）；兩者未綠不得合併。另依本檔 UI Acceptance Gate 跑 `scripts/verify-mac.sh ui` 到 `[UI GATE ios] PASS`，`notVerified` 項目在回報中寫「未驗證（需實機）」，不得宣稱實機通過。
+- 改 `scripts/sdk-probe.sh` 或 `sdk-probe.yml`：確認 `sdk-probe.yml` 結果；該 workflow 只在 probe 相關路徑變更時觸發。
+- 改網站版／Worker（`src/`）：本 repo 沒有對應的 GitHub Actions workflow，PR 必須附本機驗證證據，至少 `npm run build` 與 `npm run test:e2e`（Playwright）的結果；UI 改動另跑 `npm run verify:ui`，且不得與 `xcodebuild` 同時執行（見本檔 UI gate 規則）。
+- 不得直接以 `--update-snapshots=all` 覆寫 `tests/ui-baseline/`；視覺改動依本檔 intent lock 流程處理。
+- 文件-only PR 不會觸發上述 iOS workflow（paths 過濾）；回報時寫明未觸發原因，不得宣稱 CI 已驗證程式行為。
+- 合併前確認 diff 只含本次審查範圍，不夾帶工作樹中其他未審查改動（見本檔 Git 規則）。
